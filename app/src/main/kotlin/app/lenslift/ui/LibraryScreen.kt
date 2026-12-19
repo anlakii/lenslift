@@ -49,6 +49,7 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.PhoneAndroid
+import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SelectAll
@@ -263,6 +264,7 @@ private fun MainBar(
                     if (join.phase == app.lenslift.JoinPhase.JOINED || join.phase == app.lenslift.JoinPhase.JOINING) {
                         item("Leave the camera's Wi-Fi", Icons.Filled.WifiOff, true) { vm.leaveWifi() }
                     } else {
+                        item("Scan the camera's QR code", Icons.Filled.QrCodeScanner, true, actions.scanQr)
                         item("Connect to camera Wi-Fi…", Icons.Filled.Wifi, true, actions.connect)
                     }
                     item("Rescan the camera", Icons.Filled.Refresh, cam.online) { vm.rescan() }
@@ -425,10 +427,17 @@ private fun Banner(cam: CamState, total: Int, actions: UiActions) {
                 if (title != null) Text(title, style = MaterialTheme.typography.titleMedium)
                 Text(body, style = MaterialTheme.typography.bodyMedium)
                 if (!cam.online) {
-                    TextButton(onClick = actions.connect, contentPadding = PaddingValues(0.dp)) {
-                        Icon(Icons.Filled.Wifi, null, Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Connect to camera Wi-Fi")
+                    Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                        TextButton(onClick = actions.scanQr, contentPadding = PaddingValues(0.dp)) {
+                            Icon(Icons.Filled.QrCodeScanner, null, Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Scan QR code")
+                        }
+                        TextButton(onClick = actions.connect, contentPadding = PaddingValues(0.dp)) {
+                            Icon(Icons.Filled.Wifi, null, Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Enter Wi-Fi details")
+                        }
                     }
                 }
             }

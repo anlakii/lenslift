@@ -76,7 +76,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val detailsRequested = MutableStateFlow<Set<String>>(emptySet())
     val detailsErrors = MutableStateFlow<Map<String, String>>(emptyMap())
 
-    private fun say(msg: String) {
+    fun say(msg: String) {
         messages.trySend(msg)
     }
 

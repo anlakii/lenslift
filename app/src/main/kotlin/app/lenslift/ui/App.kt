@@ -1,9 +1,12 @@
 package app.lenslift.ui
 
+import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -14,6 +17,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -22,10 +27,12 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -50,11 +57,13 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.lenslift.JoinPhase
 import app.lenslift.MediaStoreStore
 import app.lenslift.core.Photo
+import app.lenslift.core.WifiCredentials
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 
@@ -70,6 +79,7 @@ class UiActions(
     val open: (Photo) -> Unit,
     val zip: (List<String>) -> Unit,
     val cameraInfo: () -> Unit,
+    val scanQr: () -> Unit,
 )
 
 private class ViewerArgs(val keys: List<String>, val start: Int)
@@ -86,6 +96,31 @@ fun LensliftApp(vm: AppViewModel = viewModel()) {
     var tagTargets by remember { mutableStateOf<List<String>?>(null) }
     var deleteTargets by remember { mutableStateOf<List<String>?>(null) }
     var zipKeys by remember { mutableStateOf<List<String>>(emptyList()) }
+    var scanning by rememberSaveable { mutableStateOf(false) }
+
+    // Requesting a specific Wi-Fi network needs "Nearby devices" (Android 13+) or location (10-12).
+    val wifiPermission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) Manifest.permission.NEARBY_WIFI_DEVICES
+    else Manifest.permission.ACCESS_FINE_LOCATION
+    // Android 12 only grants fine location when coarse is requested with it.
+    val wifiPermissions = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) arrayOf(wifiPermission)
+    else arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
+    var pendingJoin by remember { mutableStateOf<WifiCredentials?>(null) }
+    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
+        val ok = result[wifiPermission] == true
+        pendingJoin?.let { c ->
+            if (!ok) vm.say("Without the ${if (Build.VERSION.SDK_INT >= 33) "Nearby devices" else "location"} permission Android may refuse to join; you can join the camera's Wi-Fi in Android's settings instead")
+            vm.connectWifi(c.ssid, c.password)
+        }
+        pendingJoin = null
+    }
+    val join: (WifiCredentials) -> Unit = { c ->
+        if (ContextCompat.checkSelfPermission(ctx, wifiPermission) == PackageManager.PERMISSION_GRANTED) {
+            vm.connectWifi(c.ssid, c.password)
+        } else {
+            pendingJoin = c
+            permissionLauncher.launch(wifiPermissions)
+        }
+    }
 
     LaunchedEffect(Unit) {
         for (m in vm.messages) {
@@ -127,6 +162,7 @@ fun LensliftApp(vm: AppViewModel = viewModel()) {
             zipLauncher.launch("photos-" + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd-HHmmss")) + ".zip")
         },
         cameraInfo = { showCamera = true },
+        scanQr = { scanning = true },
     )
 
     LibraryScreen(vm, actions, snackbar)
@@ -140,7 +176,20 @@ fun LensliftApp(vm: AppViewModel = viewModel()) {
         ViewerScreen(vm, actions, v.keys, v.start, onClose = { viewer = null })
     }
 
-    if (showConnect) ConnectDialog(vm) { showConnect = false }
+    if (scanning) {
+        BackHandler { scanning = false }
+        QrScanner(
+            onResult = { c ->
+                scanning = false
+                vm.say("Found ${c.ssid}")
+                showConnect = true
+                join(c)
+            },
+            onClose = { scanning = false },
+        )
+    }
+
+    if (showConnect) ConnectDialog(vm, join, onScan = { showConnect = false; scanning = true }) { showConnect = false }
     if (showSettings) SettingsDialog(vm) { showSettings = false }
     if (showCamera) CameraDialog(vm, actions) { showCamera = false }
     tagTargets?.let { keys -> TagDialog(vm, keys) { tagTargets = null } }
@@ -189,12 +238,13 @@ private fun open(ctx: Context, p: Photo) {
 // ---------------------------------------------------------------- dialogs
 
 @Composable
-private fun ConnectDialog(vm: AppViewModel, onDismiss: () -> Unit) {
+internal fun ConnectDialog(vm: AppViewModel, onJoin: (WifiCredentials) -> Unit, onScan: () -> Unit, onDismiss: () -> Unit) {
     val ctx = LocalContext.current
     val join by vm.wifi.collectAsStateWithLifecycle()
     val cam by vm.camera.collectAsStateWithLifecycle()
-    var ssid by rememberSaveable { mutableStateOf(vm.prefs.ssid.ifEmpty { "DIRECT-" }) }
-    var password by rememberSaveable { mutableStateOf(vm.prefs.password) }
+    // Refilled when a scanned QR code starts a join.
+    var ssid by remember(join.ssid) { mutableStateOf(vm.prefs.ssid.ifEmpty { "DIRECT-" }) }
+    var password by remember(join.ssid) { mutableStateOf(vm.prefs.password) }
     var reveal by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(cam.online) { if (cam.online && join.phase == JoinPhase.JOINED) onDismiss() }
     AlertDialog(
@@ -204,9 +254,15 @@ private fun ConnectDialog(vm: AppViewModel, onDismiss: () -> Unit) {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(
                     "On the camera: MENU → Network → Send to Smartphone Func. → Send to Smartphone. " +
-                        "It then shows its Wi-Fi name (SSID) and password; enter them here, or join that network in Android's Wi-Fi settings.",
+                        "It then shows a QR code with its Wi-Fi name (SSID) and password: scan it, enter the details here, " +
+                        "or join that network in Android's Wi-Fi settings.",
                     style = MaterialTheme.typography.bodyMedium,
                 )
+                Button(onClick = onScan, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.Filled.QrCodeScanner, null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Scan QR code")
+                }
                 OutlinedTextField(
                     value = ssid, onValueChange = { ssid = it }, singleLine = true,
                     label = { Text("SSID") }, placeholder = { Text("DIRECT-xxxx:ILCE-6600") },
@@ -245,7 +301,7 @@ private fun ConnectDialog(vm: AppViewModel, onDismiss: () -> Unit) {
         confirmButton = {
             TextButton(
                 enabled = ssid.trim().length > 1 && join.phase != JoinPhase.JOINING,
-                onClick = { vm.connectWifi(ssid.trim(), password) },
+                onClick = { onJoin(WifiCredentials(ssid.trim(), password)) },
             ) { Text("Connect") }
         },
         dismissButton = {
@@ -259,7 +315,7 @@ private fun ConnectDialog(vm: AppViewModel, onDismiss: () -> Unit) {
 }
 
 @Composable
-private fun SettingsDialog(vm: AppViewModel, onDismiss: () -> Unit) {
+internal fun SettingsDialog(vm: AppViewModel, onDismiss: () -> Unit) {
     var host by rememberSaveable { mutableStateOf(vm.prefs.host) }
     var resized by rememberSaveable { mutableStateOf(vm.prefs.allowResized) }
     var verbose by rememberSaveable { mutableStateOf(vm.prefs.verbose) }
