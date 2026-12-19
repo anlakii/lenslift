@@ -14,8 +14,8 @@ android {
         minSdk = 29
         targetSdk = 37
         // CI passes these for tagged releases: -PversionName=1.2.0 -PversionCode=42
-        versionCode = providers.gradleProperty("versionCode").orNull?.toInt() ?: 1
-        versionName = providers.gradleProperty("versionName").orNull ?: "1.0.0"
+        versionCode = providers.gradleProperty("versionCode").orNull?.toInt() ?: 2
+        versionName = providers.gradleProperty("versionName").orNull ?: "1.0.1"
     }
 
     // Release signing from the environment (set by CI from repository secrets);

@@ -179,7 +179,8 @@ fun LibraryScreen(vm: AppViewModel, actions: UiActions, snackbar: SnackbarHostSt
         Column(Modifier.padding(pad).fillMaxSize()) {
             ViewChips(lib, filter.view) { v -> vm.setFilter { it.copy(view = v) } }
             ActiveFilters(vm)
-            Banner(cam, lib.total, actions)
+            val localAllowed by vm.localNetworkAllowed.collectAsStateWithLifecycle()
+            if (!localAllowed) LocalNetworkBanner(actions) else Banner(cam, lib.total, actions)
             if (lib.shown.isEmpty() && lib.total > 0) {
                 Empty("Nothing matches", "Try a different search or clear the filters.") {
                     TextButton(onClick = { vm.setFilter { app.lenslift.core.Filter() }; searching = false }) { Text("Clear filters") }
@@ -391,6 +392,28 @@ private fun ActiveFilters(vm: AppViewModel) {
                     selected = true, onClick = clear, label = { Text(label) },
                     trailingIcon = { Icon(Icons.Filled.Close, "Remove filter", Modifier.size(16.dp)) },
                 )
+            }
+        }
+    }
+}
+
+/** Android 17+: without this permission every request to the camera is silently dropped. */
+@Composable
+private fun LocalNetworkBanner(actions: UiActions) {
+    Card(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+    ) {
+        Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            Icon(Icons.Filled.Wifi, null, tint = MaterialTheme.colorScheme.onErrorContainer)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Allow local network access", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onErrorContainer)
+                Text(
+                    "The camera is a device on its own Wi-Fi network. Android blocks Lenslift from talking to it until you allow " +
+                        "access to devices on the local network.",
+                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onErrorContainer,
+                )
+                TextButton(onClick = actions.allowLocalNetwork, contentPadding = PaddingValues(0.dp)) { Text("Allow") }
             }
         }
     }

@@ -174,6 +174,36 @@ class EngineTest {
         }
     }
 
+    /** Android 17 drops traffic to local addresses without ACCESS_LOCAL_NETWORK; the reason must surface. */
+    @Test fun blockedNetworkIsReported() {
+        val blocked = object : Transport by DefaultTransport {
+            override fun tcpSocket() = object : java.net.Socket() {
+                override fun connect(endpoint: java.net.SocketAddress?, timeout: Int) =
+                    throw java.net.ConnectException("connect failed: EPERM (Operation not permitted)")
+            }
+        }
+        val dir = Files.createTempDirectory("lenslift").toFile()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val engine = Engine(File(dir, "meta"), FolderStore(File(dir, "lib")), { blocked }, scope, Settings())
+        try {
+            engine.open()
+            engine.setActive(true)
+            runBlocking {
+                withTimeout(10_000) {
+                    until("reason") { engine.camera.state.value.unreachable.isNotEmpty() }
+                }
+            }
+            val st = engine.camera.state.value
+            assertEquals(CamPhase.WAITING, st.phase)
+            assertTrue(st.unreachable, st.unreachable.contains("192.168.122.1:64321") && st.unreachable.contains("EPERM"))
+            // Logged once, not every 3 s.
+            assertEquals(1, engine.log.lines.value.count { it.text.startsWith("camera not reachable") })
+        } finally {
+            scope.cancel()
+            dir.deleteRecursively()
+        }
+    }
+
     @Test fun scansSavesAndFinishes() = withEngine(MockCamera()) { e, dir ->
         until("scan") { e.catalog.photos.value.size == 2 && e.camera.state.value.phase == CamPhase.CONNECTED }
         val p1 = e.catalog.list().first { it.title == "DSC00001.JPG" }

@@ -133,10 +133,22 @@ class Camera(
             while (true) {
                 val s = session
                 when {
-                    s == null -> if (reachable(null)) {
-                        connect()
-                    } else if (_state.value.phase != CamPhase.WAITING) {
-                        setState { CamState(message = "Waiting for the camera") }
+                    s == null -> {
+                        val why = ArrayList<String>()
+                        if (reachable(null, why)) {
+                            lastUnreachable = ""
+                            connect()
+                        } else {
+                            // Logged once per new reason, so a blocked or wrong network is visible in Activity.
+                            val reason = why.joinToString("; ")
+                            if (reason != lastUnreachable) {
+                                lastUnreachable = reason
+                                if (reason.isNotEmpty()) log.log("camera not reachable: $reason")
+                            }
+                            if (_state.value.phase != CamPhase.WAITING || _state.value.unreachable != reason) {
+                                setState { CamState(message = "Waiting for the camera", unreachable = reason) }
+                            }
+                        }
                     }
                     !reachable(s.device.descUrl) -> if (++misses >= 3) {
                         disconnect("the camera went away")
@@ -155,8 +167,10 @@ class Camera(
         }
     }
 
-    /** Whether the camera's media server accepts connections. */
-    private suspend fun reachable(descUrl: String?): Boolean {
+    private var lastUnreachable = ""
+
+    /** Whether the camera's media server accepts connections; failures are added to [why]. */
+    private suspend fun reachable(descUrl: String?, why: MutableList<String>? = null): Boolean {
         val addrs = ArrayList<Pair<String, Int>>()
         val url = descUrl ?: settings().host.takeIf(::isUrl)
         if (url != null) {
@@ -164,7 +178,7 @@ class Camera(
         } else {
             cameraHosts(settings().host).mapTo(addrs) { it to DMS_PORT }
         }
-        return addrs.any { (h, p) -> http.probe(h, p) != null }
+        return addrs.any { (h, p) -> http.probe(h, p) { why?.add(it) } != null }
     }
 
     private suspend fun connect() {

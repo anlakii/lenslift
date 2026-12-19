@@ -46,6 +46,7 @@ this mode.
 
 | Permission | Why |
 |---|---|
+| Devices on the local network (Android 17+) | Talking to the camera at all. Android 17 blocks traffic to devices on the Wi-Fi (the camera at 192.168.122.1, SSDP) until this is allowed; the app asks at launch and shows a banner while it's missing. |
 | Nearby Wi-Fi devices (Android 13+), location (Android 10–12) | Joining the camera's Wi-Fi from the app. Not needed if you join it in Wi-Fi settings. |
 | Camera | Scanning the QR code. |
 | Notifications | Transfer progress. |

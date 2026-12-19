@@ -58,10 +58,12 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.lenslift.JoinPhase
 import app.lenslift.MediaStoreStore
+import app.lenslift.core.CamPhase
 import app.lenslift.core.Photo
 import app.lenslift.core.WifiCredentials
 import java.time.LocalDateTime
@@ -80,6 +82,8 @@ class UiActions(
     val zip: (List<String>) -> Unit,
     val cameraInfo: () -> Unit,
     val scanQr: () -> Unit,
+    /** Asks for (or opens Settings to grant) local network access. */
+    val allowLocalNetwork: () -> Unit = {},
 )
 
 private class ViewerArgs(val keys: List<String>, val start: Int)
@@ -102,11 +106,50 @@ fun LensliftApp(vm: AppViewModel = viewModel()) {
     val wifiPermission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) Manifest.permission.NEARBY_WIFI_DEVICES
     else Manifest.permission.ACCESS_FINE_LOCATION
     // Android 12 only grants fine location when coarse is requested with it.
-    val wifiPermissions = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) arrayOf(wifiPermission)
-    else arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
+    val wifiPermissions = (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) listOf(wifiPermission)
+    else listOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)) +
+        listOfNotNull(LOCAL_NETWORK_PERMISSION)
+    val localAllowed by vm.localNetworkAllowed.collectAsStateWithLifecycle()
+
+    // Android 17 blocks every packet to the camera until local network access is granted.
+    LifecycleResumeEffect(Unit) {
+        vm.refreshPermissions()
+        onPauseOrDispose { }
+    }
+    var askedLocal by rememberSaveable { mutableStateOf(false) }
+    val startupLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        vm.refreshPermissions()
+    }
+    LaunchedEffect(Unit) {
+        // One request for everything asked at launch: Android drops a second request made at the same time.
+        val wanted = listOfNotNull(
+            LOCAL_NETWORK_PERMISSION,
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) Manifest.permission.POST_NOTIFICATIONS else null,
+        ).filter { ContextCompat.checkSelfPermission(ctx, it) != PackageManager.PERMISSION_GRANTED }
+        if (wanted.isNotEmpty() && !askedLocal) {
+            askedLocal = true
+            startupLauncher.launch(wanted.toTypedArray())
+        }
+    }
+    val localLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        vm.refreshPermissions()
+        if (!ok) vm.say("Lenslift can't reach the camera without access to devices on the local network")
+    }
+    val allowLocalNetwork: () -> Unit = allow@{
+        val perm = LOCAL_NETWORK_PERMISSION ?: return@allow
+        val activity = ctx as? android.app.Activity
+        // After repeated denials Android no longer shows the prompt; only Settings can grant it then.
+        if (askedLocal && activity != null && !activity.shouldShowRequestPermissionRationale(perm)) {
+            runCatching { ctx.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", ctx.packageName, null))) }
+        } else {
+            askedLocal = true
+            localLauncher.launch(perm)
+        }
+    }
     var pendingJoin by remember { mutableStateOf<WifiCredentials?>(null) }
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
-        val ok = result[wifiPermission] == true
+        val ok = ContextCompat.checkSelfPermission(ctx, wifiPermission) == PackageManager.PERMISSION_GRANTED
+        vm.refreshPermissions()
         pendingJoin?.let { c ->
             if (!ok) vm.say("Without the ${if (Build.VERSION.SDK_INT >= 33) "Nearby devices" else "location"} permission Android may refuse to join; you can join the camera's Wi-Fi in Android's settings instead")
             vm.connectWifi(c.ssid, c.password)
@@ -114,11 +157,11 @@ fun LensliftApp(vm: AppViewModel = viewModel()) {
         pendingJoin = null
     }
     val join: (WifiCredentials) -> Unit = { c ->
-        if (ContextCompat.checkSelfPermission(ctx, wifiPermission) == PackageManager.PERMISSION_GRANTED) {
+        if (wifiPermissions.all { ContextCompat.checkSelfPermission(ctx, it) == PackageManager.PERMISSION_GRANTED }) {
             vm.connectWifi(c.ssid, c.password)
         } else {
             pendingJoin = c
-            permissionLauncher.launch(wifiPermissions)
+            permissionLauncher.launch(wifiPermissions.toTypedArray())
         }
     }
 
@@ -163,6 +206,7 @@ fun LensliftApp(vm: AppViewModel = viewModel()) {
         },
         cameraInfo = { showCamera = true },
         scanQr = { scanning = true },
+        allowLocalNetwork = allowLocalNetwork,
     )
 
     LibraryScreen(vm, actions, snackbar)
@@ -189,7 +233,7 @@ fun LensliftApp(vm: AppViewModel = viewModel()) {
         )
     }
 
-    if (showConnect) ConnectDialog(vm, join, onScan = { showConnect = false; scanning = true }) { showConnect = false }
+    if (showConnect) ConnectDialog(vm, join, onScan = { showConnect = false; scanning = true }, onAllowLocal = allowLocalNetwork) { showConnect = false }
     if (showSettings) SettingsDialog(vm) { showSettings = false }
     if (showCamera) CameraDialog(vm, actions) { showCamera = false }
     tagTargets?.let { keys -> TagDialog(vm, keys) { tagTargets = null } }
@@ -238,10 +282,17 @@ private fun open(ctx: Context, p: Photo) {
 // ---------------------------------------------------------------- dialogs
 
 @Composable
-internal fun ConnectDialog(vm: AppViewModel, onJoin: (WifiCredentials) -> Unit, onScan: () -> Unit, onDismiss: () -> Unit) {
+internal fun ConnectDialog(
+    vm: AppViewModel,
+    onJoin: (WifiCredentials) -> Unit,
+    onScan: () -> Unit,
+    onAllowLocal: () -> Unit = {},
+    onDismiss: () -> Unit,
+) {
     val ctx = LocalContext.current
     val join by vm.wifi.collectAsStateWithLifecycle()
     val cam by vm.camera.collectAsStateWithLifecycle()
+    val localAllowed by vm.localNetworkAllowed.collectAsStateWithLifecycle()
     // Refilled when a scanned QR code starts a join.
     var ssid by remember(join.ssid) { mutableStateOf(vm.prefs.ssid.ifEmpty { "DIRECT-" }) }
     var password by remember(join.ssid) { mutableStateOf(vm.prefs.password) }
@@ -280,12 +331,25 @@ internal fun ConnectDialog(vm: AppViewModel, onJoin: (WifiCredentials) -> Unit, 
                     },
                     modifier = Modifier.fillMaxWidth(),
                 )
-                if (join.phase != JoinPhase.IDLE) {
+                if (join.phase == JoinPhase.JOINED && !localAllowed) {
+                    Text(
+                        "${join.message}, but Android blocks Lenslift from talking to the camera until you allow access to devices on the local network.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error,
+                    )
+                    TextButton(onClick = onAllowLocal) { Text("Allow local network access") }
+                } else if (join.phase != JoinPhase.IDLE) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (join.phase == JoinPhase.JOINING || (join.phase == JoinPhase.JOINED && !cam.online)) {
                             CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
                         }
-                        val msg = if (join.phase == JoinPhase.JOINED && !cam.online) "${join.message}; looking for the camera…" else join.message
+                        val msg = when {
+                            join.phase != JoinPhase.JOINED || cam.online -> join.message
+                            cam.phase == CamPhase.CONNECTING -> "${join.message}; connecting to the camera…"
+                            cam.phase == CamPhase.WAITING && cam.unreachable.isNotEmpty() ->
+                                "${join.message}; looking for the camera… (${cam.unreachable})"
+                            cam.message.isNotEmpty() && cam.message != "Waiting for the camera" -> "${join.message}. ${cam.message}"
+                            else -> "${join.message}; looking for the camera…"
+                        }
                         Text(
                             msg, style = MaterialTheme.typography.bodySmall,
                             color = if (join.phase == JoinPhase.FAILED) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,

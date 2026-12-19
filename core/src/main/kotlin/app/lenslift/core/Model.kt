@@ -125,6 +125,8 @@ data class CamState(
     val lastScan: Long = 0,
     val thumbsPending: Int = 0,
     val detailsPending: Int = 0,
+    /** Why the camera can't be reached while waiting, e.g. "192.168.122.1:64321: connect timed out". */
+    val unreachable: String = "",
 ) {
     /** Connected or scanning: the camera answers requests. */
     val online: Boolean get() = phase == CamPhase.CONNECTED || phase == CamPhase.SCANNING

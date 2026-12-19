@@ -26,6 +26,7 @@ class ManifestTest {
             Manifest.permission.CHANGE_WIFI_MULTICAST_STATE, // SSDP
             Manifest.permission.CAMERA, // QR code
             Manifest.permission.INTERNET,
+            "android.permission.ACCESS_LOCAL_NETWORK", // Android 17: any traffic to the camera
         ) + if (Build.VERSION.SDK_INT >= 33) listOf(Manifest.permission.NEARBY_WIFI_DEVICES)
         else listOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
         val missing = needed.filterNot { it in declared }

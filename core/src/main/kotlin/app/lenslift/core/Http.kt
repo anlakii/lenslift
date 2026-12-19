@@ -98,18 +98,24 @@ class Http(private val transport: () -> Transport) {
     }
 
     /** Whether a TCP connection to host:port succeeds; returns the local address used. */
-    suspend fun probe(host: String, port: Int, timeoutMs: Int = 1500): InetAddress? = withContext(Dispatchers.IO) {
-        try {
-            transport().tcpSocket().use { s ->
-                s.connect(InetSocketAddress(host, port), timeoutMs)
-                s.localAddress
+    suspend fun probe(host: String, port: Int, timeoutMs: Int = 1500, onFail: (String) -> Unit = {}): InetAddress? =
+        withContext(Dispatchers.IO) {
+            try {
+                transport().tcpSocket().use { s ->
+                    s.connect(InetSocketAddress(host, port), timeoutMs)
+                    s.localAddress
+                }
+            } catch (e: IOException) {
+                onFail("$host:$port: ${e.message ?: e.javaClass.simpleName}")
+                null
+            } catch (e: IllegalArgumentException) {
+                onFail("$host:$port: ${e.message}")
+                null
+            } catch (e: SecurityException) { // e.g. a permission the platform enforces on sockets
+                onFail("$host:$port: ${e.message}")
+                null
             }
-        } catch (_: IOException) {
-            null
-        } catch (_: IllegalArgumentException) {
-            null
         }
-    }
 
     fun currentTransport(): Transport = transport()
 }

@@ -57,6 +57,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val log = engine.log.lines
     val wifi = network.join
 
+    /** False while Android blocks the app's traffic to the camera (Android 17+, until the user allows it). */
+    val localNetworkAllowed = MutableStateFlow(hasLocalNetworkAccess(app))
+
+    /** Re-reads the permission, e.g. on resume: the user may have changed it in Settings. */
+    fun refreshPermissions() {
+        val now = hasLocalNetworkAccess(getApplication())
+        if (now && !localNetworkAllowed.value) engine.camera.checkNow()
+        localNetworkAllowed.value = now
+    }
+
     val library: StateFlow<LibraryView> = combine(photos, filter, sort) { p, f, s -> buildLibraryView(p.values, f, s) }
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.Eagerly, LibraryView.EMPTY)
@@ -295,3 +305,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun cancelAll() = engine.jobs.cancelAll()
     fun clearFinished() = engine.jobs.clearFinished()
 }
+
+/** Android 17 needs ACCESS_LOCAL_NETWORK for apps targeting it; earlier versions allow local traffic. */
+val LOCAL_NETWORK_PERMISSION: String? =
+    if (Build.VERSION.SDK_INT >= 37) android.Manifest.permission.ACCESS_LOCAL_NETWORK else null
+
+fun hasLocalNetworkAccess(ctx: android.content.Context): Boolean = LOCAL_NETWORK_PERMISSION == null ||
+    androidx.core.content.ContextCompat.checkSelfPermission(ctx, LOCAL_NETWORK_PERMISSION) == android.content.pm.PackageManager.PERMISSION_GRANTED

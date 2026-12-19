@@ -3,6 +3,9 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Android 17+: any traffic to the camera (192.168.122.1, SSDP) is local-network traffic,
+         which is blocked for apps targeting SDK 37 until the user grants this at runtime. -->
+    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <!-- Joining the camera's Wi-Fi from the app (WifiNetworkSpecifier). -->
