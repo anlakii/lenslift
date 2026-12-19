@@ -243,3 +243,19 @@ class EngineTest {
         assertEquals(setOf("2026-12-01/DSC00001.JPG", "DSC00002.JPG"), names.toSet())
     }
 }
+
+class WifiQrTest {
+    @Test fun sonyFormat() {
+        assertEquals(
+            WifiCredentials("DIRECT-hQB2:ILCE-6600", "3SrGHXv1", "ILCE-6600"),
+            parseWifiQr("W01:S:hQB2;P:3SrGHXv1;C:ILCE-6600;M:ACxxxxxxxxxx;"),
+        )
+        assertEquals("DIRECT-AbCd:ILCE-6600", parseWifiQr("W01:S:DIRECT-AbCd:ILCE-6600;P:x;")?.ssid)
+    }
+
+    @Test fun standardFormat() {
+        assertEquals(WifiCredentials("My;Net", "p:w"), parseWifiQr("WIFI:T:WPA;S:My\\;Net;P:p\\:w;;"))
+        assertNull(parseWifiQr("https://example.com"))
+        assertNull(parseWifiQr("W01:P:nossid;"))
+    }
+}
