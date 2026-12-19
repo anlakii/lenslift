@@ -6,7 +6,7 @@ import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.sample
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
@@ -120,7 +120,8 @@ class Catalog(val metaDir: File, private val store: LocalStore, private val scop
             p.key to checkLocal(p, snap)
         }
         scope.launch(Dispatchers.IO) {
-            photos.drop(1).debounce(1000).collect { save() }
+            // At most once a second while it changes, like sony-cli's saver.
+            photos.drop(1).sample(1000).collect { save() }
         }
     }
 
@@ -212,6 +213,7 @@ class Catalog(val metaDir: File, private val store: LocalStore, private val scop
         out
     }
 
+    @Synchronized
     fun save() {
         val data = json.encodeToString(list())
         val tmp = File(metaDir, "catalog.json.tmp")

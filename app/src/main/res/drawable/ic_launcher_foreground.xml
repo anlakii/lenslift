@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A camera whose lens is an upward arrow: photos lifted off the camera. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#F5A524"
+        android:pathData="M36,38 L42,30 L66,30 L72,38 L78,38 A6,6 0 0 1 84,44 L84,72 A6,6 0 0 1 78,78 L30,78 A6,6 0 0 1 24,72 L24,44 A6,6 0 0 1 30,38 Z" />
+    <path android:fillColor="#1D1A16"
+        android:pathData="M54,43 A14,14 0 1 1 53.99,43 Z" />
+    <path android:fillColor="#F5A524"
+        android:pathData="M54,47 L62,56 L57,56 L57,65 L51,65 L51,56 L46,56 Z" />
+</vector>
