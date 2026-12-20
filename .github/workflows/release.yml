@@ -1,9 +1,15 @@
 name: Release
 
-# Push a tag like v1.2.0 to build a release APK and publish it as a GitHub release.
+# Push a tag like v1.2.0 (or 1.2.0) to build the release APK and publish it as a GitHub
+# release. Run it by hand from the Actions tab to build an APK without publishing.
 on:
   push:
-    tags: ['v*']
+    tags: ['v*', '[0-9]*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version name for the APK
+        default: 0.0.0-dev
 
 permissions:
   contents: write
@@ -45,15 +51,22 @@ jobs:
           LENSLIFT_KEYSTORE_PASSWORD: ${{ secrets.LENSLIFT_KEYSTORE_PASSWORD }}
           LENSLIFT_KEY_ALIAS: ${{ secrets.LENSLIFT_KEY_ALIAS }}
           LENSLIFT_KEY_PASSWORD: ${{ secrets.LENSLIFT_KEY_PASSWORD }}
+          INPUT_VERSION: ${{ inputs.version }}
         run: |
-          version="${GITHUB_REF_NAME#v}"
-          ./gradlew --console=plain :core:test :app:assembleRelease \
-            -PversionName="$version" -PversionCode="${{ github.run_number }}"
+          if [ "$GITHUB_REF_TYPE" = tag ]; then version="${GITHUB_REF_NAME#v}"; else version="$INPUT_VERSION"; fi
+          ./gradlew --console=plain :core:test :app:assembleRelease -PversionName="$version"
           mkdir -p dist
           cp app/build/outputs/apk/release/app-release.apk "dist/lenslift-$version.apk"
           (cd dist && sha256sum "lenslift-$version.apk" > "lenslift-$version.apk.sha256")
 
+      - name: Upload APK
+        uses: actions/upload-artifact@v7
+        with:
+          name: lenslift-apk
+          path: dist/*
+
       - uses: softprops/action-gh-release@v3
+        if: github.ref_type == 'tag'
         with:
           files: dist/*
           generate_release_notes: true

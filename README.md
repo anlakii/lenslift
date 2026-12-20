@@ -1,4 +1,15 @@
-# Lenslift
+<p align="center"><img src="docs/icon.png" width="128" alt="Lenslift icon: an aperture iris with an up arrow"></p>
+
+<h1 align="center">Lenslift</h1>
+
+<p align="center">Photos from your Sony camera, straight to your phone. No cable, no cloud.</p>
+
+<p align="center">
+  <img src="docs/screenshots/welcome.png" width="200" alt="Welcome screen with Quick connect">
+  <img src="docs/screenshots/library.png" width="200" alt="Library grouped by day">
+  <img src="docs/screenshots/details.png" width="200" alt="Photo with shooting details">
+  <img src="docs/screenshots/filters.png" width="200" alt="Filters and sorting">
+</p>
 
 Copy photos from a Sony Alpha camera (designed around the ILCE-6600 / a6600) to an
 Android phone over the camera's **Send to Smartphone** Wi-Fi. It works like Imaging
@@ -18,7 +29,9 @@ camera the transfer is finished (`X_TransferEnd`), just like Imaging Edge Mobile
    to share only the ones you pick. The camera shows a QR code, an SSID and a password.
 2. In Lenslift, tap **Scan QR code** (or enter the SSID and password, or join the
    `DIRECT-xxxx` network in Android's Wi-Fi settings). Android asks you to confirm the
-   connection; the phone keeps its mobile data for everything else.
+   connection; the phone keeps its mobile data for everything else. Once the camera
+   answers, Lenslift remembers it: next time, **Quick connect** rejoins with one tap
+   (saved cameras can be forgotten in the connect dialog, and are left out of backups).
 3. Lenslift connects by itself and lists what the camera shares. Tap **Save N new**,
    or select photos (long-press, then tap; long-press again for a range; **Select day**)
    and choose **Save**.
@@ -51,13 +64,19 @@ this mode.
 | Camera | Scanning the QR code. |
 | Notifications | Transfer progress. |
 
+<p align="center">
+  <img src="docs/screenshots/selection.png" width="200" alt="Selecting a day of photos">
+  <img src="docs/screenshots/viewer.png" width="200" alt="Full-screen viewer">
+  <img src="docs/screenshots/transfers.png" width="200" alt="Transfers">
+</p>
+
 ## Build
 
 Requires JDK 21 and the Android SDK (platform 37.2).
 
     ./gradlew :core:test          # protocol, catalog and queue tests against a mock camera
     ./gradlew assembleRelease     # app/build/outputs/apk/release/app-release.apk
-    ./gradlew :app:testDebugUnitTest   # Robolectric smoke test: starts the app and visits every screen
+    ./gradlew :app:testDebugUnitTest   # Robolectric tests; screenshots land in app/build/screenshots
 
 The project has two modules:
 
@@ -70,10 +89,23 @@ The project has two modules:
   network with `WifiNetworkSpecifier`, saves to MediaStore, runs the foreground
   transfer service and scans QR codes with CameraX + ZXing.
 
+### Design
+
+The icon and the in-app mark are drawn by `tools/logo.py` (an aperture iris whose
+hexagonal opening holds an up arrow, in the "golden hour" gradient the app uses),
+which writes the adaptive, monochrome and UI drawables plus `docs/*.svg`:
+
+    uv run --with shapely tools/logo.py
+
+The type is [Manrope](https://github.com/googlefonts/manrope) (SIL Open Font License,
+see `licenses/Manrope-OFL.txt`). The screenshots above come from `ScreenshotTest`.
+
 ## Releases
 
-Pushing a tag `vX.Y.Z` runs `.github/workflows/release.yml`, which tests, builds and
-publishes `lenslift-X.Y.Z.apk` on a GitHub release. Without signing secrets the APK is
+Pushing a tag `vX.Y.Z` (or `X.Y.Z`) runs `.github/workflows/release.yml`, which tests,
+builds and publishes `lenslift-X.Y.Z.apk` on a GitHub release; running the workflow by
+hand from the Actions tab builds the APK as an artifact without publishing. The version
+code follows from the version name (1.2.3 → 10203), so updates install in order. Without signing secrets the APK is
 signed with a throwaway debug key, so an update can't install over the previous
 version. To sign with your own key, create one:
 
