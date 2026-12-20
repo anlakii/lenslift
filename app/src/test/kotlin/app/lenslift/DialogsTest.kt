@@ -2,6 +2,8 @@ package app.lenslift
 
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
 import app.lenslift.ui.AppViewModel
 import app.lenslift.ui.ConnectDialog
@@ -31,5 +33,17 @@ class DialogsTest {
         compose.onNodeWithText("Scan QR code").assertExists()
         compose.onNodeWithText("SSID").assertExists()
         compose.onNodeWithText("Open Wi-Fi settings instead").assertExists()
+    }
+
+    @Test fun connectListsSavedCameras() {
+        val app = ApplicationProvider.getApplicationContext<LensliftApplication>()
+        app.cameras.remember(SavedCamera("DIRECT-QbC4:ILCE-6600", "pw", "ILCE-6600", 1))
+        var joined: app.lenslift.core.WifiCredentials? = null
+        compose.setContent { LensliftTheme { ConnectDialog(vm, onJoin = { joined = it }, onScan = {}) {} } }
+        compose.onNodeWithText("α6600").performClick()
+        org.junit.Assert.assertEquals("DIRECT-QbC4:ILCE-6600", joined?.ssid)
+        org.junit.Assert.assertEquals("pw", joined?.password)
+        compose.onNodeWithContentDescription("Forget α6600").performClick()
+        compose.onNodeWithText("α6600").assertDoesNotExist()
     }
 }

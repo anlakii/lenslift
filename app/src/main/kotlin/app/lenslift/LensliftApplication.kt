@@ -6,6 +6,11 @@ import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.util.Log
+import coil3.ImageLoader
+import coil3.PlatformContext
+import coil3.SingletonImageLoader
+import coil3.memory.MemoryCache
+import coil3.request.crossfade
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ProcessLifecycleOwner
@@ -50,7 +55,7 @@ class Prefs(context: Context) {
     fun settings() = Settings(host = host.trim(), allowResized = allowResized)
 }
 
-class LensliftApplication : Application() {
+open class LensliftApplication : Application(), SingletonImageLoader.Factory {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     lateinit var prefs: Prefs
         private set
@@ -58,13 +63,15 @@ class LensliftApplication : Application() {
         private set
     lateinit var engine: Engine
         private set
+    lateinit var cameras: SavedCameras
+        private set
 
     override fun onCreate() {
         super.onCreate()
         prefs = Prefs(this)
         network = CameraNetwork(this) { if (::engine.isInitialized) engine.camera.checkNow() }
         engine = Engine(
-            metaDir = File(filesDir, "library"),
+            metaDir = libraryDir(),
             store = MediaStoreStore(this),
             transport = { network },
             scope = scope,
@@ -73,6 +80,7 @@ class LensliftApplication : Application() {
         )
         engine.log.verbose = prefs.verbose
         engine.open()
+        cameras = SavedCameras(this)
 
         getSystemService(NotificationManager::class.java).createNotificationChannel(
             NotificationChannel(TransferService.CHANNEL, getString(R.string.channel_transfers), NotificationManager.IMPORTANCE_LOW),
@@ -92,12 +100,34 @@ class LensliftApplication : Application() {
                 if (busy && fg) startTransferService()
             }
         }
+        // Remember a camera once its Wi-Fi is joined *and* the camera answers on it, so a
+        // mistyped password never becomes a Quick connect button.
+        scope.launch {
+            combine(network.join, engine.camera.state) { j, c ->
+                if (j.phase == JoinPhase.JOINED && c.online) j.ssid to c.model else null
+            }.distinctUntilChanged().collect { joined ->
+                val asked = network.requested
+                if (joined != null && asked != null && asked.first == joined.first) {
+                    cameras.remember(SavedCamera(joined.first, asked.second, joined.second, System.currentTimeMillis()))
+                }
+            }
+        }
         scope.launch {
             foreground.distinctUntilChanged().collect { fg ->
                 if (fg) engine.catalog.refreshLocal() else engine.catalog.save()
             }
         }
     }
+
+    /** Where the catalog, thumbnails and previews live. */
+    protected open fun libraryDir() = File(filesDir, "library")
+
+    /** Thumbnails fade in; decoded bitmaps stay in a memory cache sized for a long grid. */
+    override fun newImageLoader(context: PlatformContext): ImageLoader = imageLoaderBuilder(context).build()
+
+    protected open fun imageLoaderBuilder(context: PlatformContext): ImageLoader.Builder = ImageLoader.Builder(context)
+        .crossfade(160)
+        .memoryCache { MemoryCache.Builder().maxSizePercent(context, 0.25).build() }
 
     private fun startTransferService() {
         runCatching { ContextCompat.startForegroundService(this, Intent(this, TransferService::class.java)) }

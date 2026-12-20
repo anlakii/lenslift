@@ -13,9 +13,15 @@ android {
         applicationId = "app.lenslift"
         minSdk = 29
         targetSdk = 37
-        // CI passes these for tagged releases: -PversionName=1.2.0 -PversionCode=42
-        versionCode = providers.gradleProperty("versionCode").orNull?.toInt() ?: 2
-        versionName = providers.gradleProperty("versionName").orNull ?: "1.0.1"
+        // The release workflow passes -PversionName from the tag (v1.2.3 -> 1.2.3). The version
+        // code follows from it (1.2.3 -> 10203), so every build of a version agrees and
+        // updates always install over older ones.
+        val name = providers.gradleProperty("versionName").orNull ?: "1.0.0"
+        versionName = name
+        versionCode = providers.gradleProperty("versionCode").orNull?.toInt() ?: run {
+            val (major, minor, patch) = (name.substringBefore('-').split('.').map { it.toIntOrNull() ?: 0 } + listOf(0, 0, 0)).take(3)
+            major * 10_000 + minor * 100 + patch
+        }
     }
 
     // Release signing from the environment (set by CI from repository secrets);
@@ -55,6 +61,8 @@ android {
             isIncludeAndroidResources = true
             all {
                 it.maxHeapSize = "3g"
+                // ScreenshotTest writes app/build/screenshots (README images, CI artifact).
+                it.systemProperty("roborazzi.test.record", "true")
             }
         }
     }
@@ -87,6 +95,7 @@ dependencies {
     testImplementation(libs.robolectric)
     testImplementation(libs.androidx.test.core)
     testImplementation(libs.espresso.core)
+    testImplementation(libs.roborazzi)
     testImplementation(platform(libs.compose.bom))
     testImplementation(libs.compose.ui.test.junit4)
     debugImplementation(libs.compose.ui.test.manifest)

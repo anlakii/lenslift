@@ -36,6 +36,10 @@ class CameraNetwork(context: Context, private val onChange: () -> Unit) : Transp
     @Volatile private var joined: Network? = null
     private var joinCallback: ConnectivityManager.NetworkCallback? = null
 
+    /** What the app last asked to join, so a working camera can be remembered for Quick connect. */
+    @Volatile var requested: Pair<String, String>? = null
+        private set
+
     private val _join = MutableStateFlow(WifiJoin())
     val join: StateFlow<WifiJoin> = _join.asStateFlow()
 
@@ -86,6 +90,7 @@ class CameraNetwork(context: Context, private val onChange: () -> Unit) : Transp
     @Synchronized
     fun connect(ssid: String, password: String) {
         leave(silent = true)
+        requested = ssid to password
         val spec = WifiNetworkSpecifier.Builder().setSsid(ssid).apply {
             if (password.isNotEmpty()) setWpa2Passphrase(password)
         }.build()

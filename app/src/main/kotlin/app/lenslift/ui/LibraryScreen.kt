@@ -1,5 +1,9 @@
 package app.lenslift.ui
 
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.animation.core.animateDpAsState
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -166,21 +170,33 @@ fun LibraryScreen(vm: AppViewModel, actions: UiActions, snackbar: SnackbarHostSt
         },
         bottomBar = { if (selecting) SelectionActions(vm, actions, selection.mapNotNull { photos[it] }) },
         floatingActionButton = {
-            if (!selecting && cam.online && unsaved.isNotEmpty()) {
-                ExtendedFloatingActionButton(
-                    onClick = { vm.saveAllUnsaved() },
-                    icon = { Icon(Icons.Filled.Download, contentDescription = null) },
-                    text = { Text("Save ${unsaved.size} new") },
-                )
+            AnimatedVisibility(
+                !selecting && cam.online && unsaved.isNotEmpty(),
+                enter = androidx.compose.animation.scaleIn() + androidx.compose.animation.fadeIn(),
+                exit = androidx.compose.animation.scaleOut() + androidx.compose.animation.fadeOut(),
+            ) {
+                BrandButton("Save ${unsaved.size} new", { vm.saveAllUnsaved() }, icon = Icons.Filled.Download)
             }
         },
         snackbarHost = { SnackbarHost(snackbar) },
     ) { pad ->
+        val localAllowed by vm.localNetworkAllowed.collectAsStateWithLifecycle()
+        val join by vm.wifi.collectAsStateWithLifecycle()
+        val saved by vm.savedCameras.collectAsStateWithLifecycle()
         Column(Modifier.padding(pad).fillMaxSize()) {
+            if (lib.total == 0 && !cam.online) {
+                // Nothing to show yet: the first-run screen is the whole page.
+                if (!localAllowed) LocalNetworkBanner(actions)
+                WelcomeScreen(saved, join, cam, localAllowed, actions)
+                return@Column
+            }
             ViewChips(lib, filter.view) { v -> vm.setFilter { it.copy(view = v) } }
             ActiveFilters(vm)
-            val localAllowed by vm.localNetworkAllowed.collectAsStateWithLifecycle()
-            if (!localAllowed) LocalNetworkBanner(actions) else Banner(cam, lib.total, actions)
+            when {
+                !localAllowed -> LocalNetworkBanner(actions)
+                !cam.online && cam.phase != app.lenslift.core.CamPhase.CONNECTING -> ConnectCard(saved, join, cam, localAllowed, actions)
+                else -> Banner(cam, lib.total, actions)
+            }
             if (lib.shown.isEmpty() && lib.total > 0) {
                 Empty("Nothing matches", "Try a different search or clear the filters.") {
                     TextButton(onClick = { vm.setFilter { app.lenslift.core.Filter() }; searching = false }) { Text("Clear filters") }
@@ -214,6 +230,10 @@ private fun MainBar(
     val join by vm.wifi.collectAsStateWithLifecycle()
     TopAppBar(
         scrollBehavior = scroll,
+        colors = TopAppBarDefaults.topAppBarColors(
+            containerColor = MaterialTheme.colorScheme.background,
+            scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+        ),
         navigationIcon = {
             if (searching) IconButton(onClick = { onSearch(false) }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Close search") }
         },
@@ -238,9 +258,16 @@ private fun MainBar(
                     modifier = Modifier.fillMaxWidth().focusRequester(focus),
                 )
             } else {
-                Column(Modifier.combinedClickable(onClick = actions.cameraInfo)) {
-                    Text("Lenslift", fontWeight = FontWeight.SemiBold)
-                    CameraStatus(cam)
+                Row(
+                    Modifier.clip(MaterialTheme.shapes.small).combinedClickable(onClick = actions.cameraInfo).padding(end = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    LogoMark(34.dp)
+                    Spacer(Modifier.width(10.dp))
+                    Column {
+                        Text("Lenslift", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold)
+                        StatusLine(cam, join)
+                    }
                 }
             }
         },
@@ -358,17 +385,13 @@ private fun ActionIcon(icon: ImageVector, label: String, enabled: Boolean, onCli
 @Composable
 private fun ViewChips(lib: LibraryView, view: View, onPick: (View) -> Unit) {
     LazyRow(
-        contentPadding = PaddingValues(horizontal = 12.dp),
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         items(View.entries) { v ->
             val n = lib.viewCounts[v] ?: 0
             if (v == View.HIDDEN && n == 0 && view != View.HIDDEN) return@items
-            FilterChip(
-                selected = view == v,
-                onClick = { onPick(if (view == v && v != View.ALL) View.ALL else v) },
-                label = { Text("${v.label}  ${"%,d".format(n)}") },
-            )
+            PillTab(v.label, n, view == v) { onPick(if (view == v && v != View.ALL) View.ALL else v) }
         }
     }
 }
@@ -524,9 +547,9 @@ private fun PhotoGrid(
     LazyVerticalGrid(
         state = state,
         columns = GridCells.Adaptive(tileSize.dp),
-        contentPadding = PaddingValues(start = 4.dp, end = 4.dp, bottom = 96.dp),
-        horizontalArrangement = Arrangement.spacedBy(3.dp),
-        verticalArrangement = Arrangement.spacedBy(3.dp),
+        contentPadding = PaddingValues(start = 10.dp, end = 10.dp, bottom = 112.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
         modifier = Modifier.fillMaxSize(),
     ) {
         items(
@@ -554,12 +577,15 @@ private fun PhotoGrid(
 @Composable
 private fun DayHeader(h: Cell.Header, onSelect: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().padding(start = 8.dp, top = 14.dp, bottom = 4.dp),
+        Modifier.fillMaxWidth().padding(start = 4.dp, top = 18.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
-            Text(fmtDay(h.day), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-            Text("${plural(h.count, "item")} · ${humanBytes(h.bytes)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(dayTitle(h.day), style = MaterialTheme.typography.titleMedium)
+            Text(
+                listOfNotNull(daySubtitle(h.day), plural(h.count, "item"), humanBytes(h.bytes)).joinToString(" · "),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
         TextButton(onClick = onSelect) { Text("Select day") }
     }
@@ -579,23 +605,35 @@ private fun Tile(
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val model: Any? = remember(p.key, p.thumb, p.local) {
         when {
+            // MediaStore keeps sharp thumbnails of saved files; the camera's are 160 px.
+            p.isSaved -> android.net.Uri.parse(p.local)
             p.thumb -> ctx.lenslift().engine.catalog.thumbFile(p.key)
-            p.isSaved && p.kind == "photo" -> android.net.Uri.parse(p.local)
             else -> null
         }
     }
+    // Selected tiles sink into a rounded frame, like prints lifted off a light table.
+    val inset by animateDpAsState(if (selected) 10.dp else 0.dp, label = "inset")
+    val corner by animateDpAsState(if (selected) 14.dp else 10.dp, label = "corner")
     Box(
         modifier
             .aspectRatio(1f)
-            .clip(RoundedCornerShape(4.dp))
-            .background(MaterialTheme.colorScheme.surfaceContainerHighest)
-            .then(if (selected) Modifier.border(3.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(4.dp)) else Modifier)
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (selected) Amber.copy(alpha = 0.22f) else Color.Transparent)
             .combinedClickable(onClick = onClick, onLongClick = onLongClick, onLongClickLabel = "Select"),
     ) {
+      Box(
+        Modifier.fillMaxSize().padding(inset).clip(RoundedCornerShape(corner))
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+      ) {
         if (model != null) {
+            // A saved file deleted outside the app falls back to the camera's thumbnail.
+            val fallback = if (p.isSaved && p.thumb) {
+                coil3.compose.rememberAsyncImagePainter(ctx.lenslift().engine.catalog.thumbFile(p.key))
+            } else null
             AsyncImage(
                 model = model, contentDescription = p.displayName, contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize().then(if (p.hidden) Modifier.background(Color.Black.copy(alpha = 0.4f)) else Modifier),
+                error = fallback,
+                modifier = Modifier.fillMaxSize(),
                 alpha = if (p.hidden) 0.45f else 1f,
             )
         } else {
@@ -604,27 +642,32 @@ private fun Tile(
                 Text(p.displayName, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
-        if (selected) Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)))
+      }
 
         // Badges: favorite, video, saved / not on camera, hidden.
         Row(
             Modifier.align(Alignment.TopEnd).padding(4.dp),
             horizontalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            if (p.favorite) TileBadge(Icons.Filled.Star, Amber)
-            if (p.kind == "video") TileBadge(Icons.Filled.Movie, Color.White)
-            if (p.isSaved) TileBadge(Icons.Filled.PhoneAndroid, Color(0xFF7EE787))
+            if (p.favorite) TileBadge(Icons.Filled.Star, Gold)
+            if (p.kind == "video") TileBadge(Icons.Filled.PlayArrow, Color.White)
+            if (p.isSaved) TileBadge(Icons.Filled.Check, Online)
             else if (!p.onCamera) TileBadge(Icons.Filled.CloudOff, Color(0xFFFFA198))
             if (p.hidden) TileBadge(Icons.Filled.VisibilityOff, Color.White)
         }
         if (selecting) {
-            Icon(
-                if (selected) Icons.Filled.CheckCircle else Icons.Filled.Check,
-                contentDescription = if (selected) "Selected" else "Not selected",
-                tint = if (selected) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.85f),
-                modifier = Modifier.align(Alignment.TopStart).padding(4.dp).size(22.dp)
-                    .clip(CircleShape).background(if (selected) Color.White else Color.Black.copy(alpha = 0.35f)).padding(2.dp),
-            )
+            val desc = if (selected) "Selected" else "Not selected"
+            Box(
+                Modifier.align(Alignment.TopStart).padding(6.dp).size(22.dp).clip(CircleShape)
+                    .then(
+                        if (selected) Modifier.background(BrandGradient)
+                        else Modifier.background(Color.Black.copy(alpha = 0.25f)).border(1.5.dp, Color.White.copy(alpha = 0.9f), CircleShape),
+                    )
+                    .semantics { contentDescription = desc },
+                contentAlignment = Alignment.Center,
+            ) {
+                if (selected) Icon(Icons.Filled.Check, null, tint = Color(0xFF2B1700), modifier = Modifier.size(15.dp))
+            }
         }
         if (job != null) {
             Box(
@@ -632,14 +675,10 @@ private fun Tile(
                     .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.5f))))
                     .padding(horizontal = 6.dp, vertical = 5.dp),
             ) {
-                if (job.state == JobState.QUEUED || job.total <= 0) {
-                    LinearProgressIndicator(Modifier.fillMaxWidth().height(3.dp), color = Amber)
-                } else {
-                    LinearProgressIndicator(
-                        progress = { (job.bytes.toFloat() / job.total).coerceIn(0f, 1f) },
-                        modifier = Modifier.fillMaxWidth().height(3.dp), color = Amber, drawStopIndicator = {},
-                    )
-                }
+                BrandProgress(
+                    if (job.state == JobState.QUEUED || job.total <= 0) null else job.bytes.toFloat() / job.total,
+                    Modifier.fillMaxWidth(), height = 3.dp,
+                )
             }
         }
     }
@@ -647,8 +686,8 @@ private fun Tile(
 
 @Composable
 private fun TileBadge(icon: ImageVector, tint: Color) {
-    Surface(shape = CircleShape, color = Color.Black.copy(alpha = 0.45f)) {
-        Icon(icon, null, tint = tint, modifier = Modifier.padding(3.dp).size(12.dp))
+    Surface(shape = CircleShape, color = Color.Black.copy(alpha = 0.5f)) {
+        Icon(icon, null, tint = tint, modifier = Modifier.padding(3.5.dp).size(12.dp))
     }
 }
 
@@ -656,3 +695,32 @@ private fun android.content.Context.lenslift() = applicationContext as app.lensl
 
 @Composable
 fun SmallSpinner() = CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+
+private val longDay = java.time.format.DateTimeFormatter.ofLocalizedDate(java.time.format.FormatStyle.LONG)
+
+private fun recent(day: String): java.time.LocalDate? {
+    val d = runCatching { java.time.LocalDate.parse(day) }.getOrNull() ?: return null
+    val today = java.time.LocalDate.now()
+    return d.takeIf { !it.isAfter(today) && it.isAfter(today.minusDays(7)) }
+}
+
+private fun weekday(d: java.time.LocalDate) = d.dayOfWeek.getDisplayName(java.time.format.TextStyle.FULL, java.util.Locale.getDefault())
+
+/** "Today", "Yesterday" or the weekday within the last week; otherwise the date. */
+private fun dayTitle(day: String): String {
+    val today = java.time.LocalDate.now()
+    recent(day)?.let { d ->
+        return when (d) {
+            today -> "Today"
+            today.minusDays(1) -> "Yesterday"
+            else -> weekday(d)
+        }
+    }
+    return runCatching { java.time.LocalDate.parse(day).format(longDay) }.getOrDefault(fmtDay(day))
+}
+
+/** The other half: the date under a weekday title, or the weekday under a date. */
+private fun daySubtitle(day: String): String? {
+    if (recent(day) != null) return fmtShortDay(day)
+    return runCatching { weekday(java.time.LocalDate.parse(day)) }.getOrNull()
+}

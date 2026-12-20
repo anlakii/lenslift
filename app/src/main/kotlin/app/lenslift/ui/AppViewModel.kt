@@ -56,6 +56,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val jobs: StateFlow<List<Job>> = engine.jobs.jobs
     val log = engine.log.lines
     val wifi = network.join
+    val savedCameras = ctx.cameras.list
+
+    fun forgetCamera(ssid: String) = ctx.cameras.forget(ssid)
 
     /** False while Android blocks the app's traffic to the camera (Android 17+, until the user allows it). */
     val localNetworkAllowed = MutableStateFlow(hasLocalNetworkAccess(app))

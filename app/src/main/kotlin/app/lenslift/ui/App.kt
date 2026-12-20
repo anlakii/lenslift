@@ -1,5 +1,8 @@
 package app.lenslift.ui
 
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.material3.Surface
+import androidx.compose.material.icons.filled.Bolt
 import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.Context
@@ -84,6 +87,9 @@ class UiActions(
     val scanQr: () -> Unit,
     /** Asks for (or opens Settings to grant) local network access. */
     val allowLocalNetwork: () -> Unit = {},
+    /** Rejoins a camera's Wi-Fi with the details saved the first time. */
+    val quickConnect: (app.lenslift.SavedCamera) -> Unit = {},
+    val leaveWifi: () -> Unit = {},
 )
 
 private class ViewerArgs(val keys: List<String>, val start: Int)
@@ -207,6 +213,8 @@ fun LensliftApp(vm: AppViewModel = viewModel()) {
         cameraInfo = { showCamera = true },
         scanQr = { scanning = true },
         allowLocalNetwork = allowLocalNetwork,
+        quickConnect = { c -> join(WifiCredentials(c.ssid, c.password, c.model)) },
+        leaveWifi = { vm.leaveWifi() },
     )
 
     LibraryScreen(vm, actions, snackbar)
@@ -309,11 +317,29 @@ internal fun ConnectDialog(
                         "or join that network in Android's Wi-Fi settings.",
                     style = MaterialTheme.typography.bodyMedium,
                 )
-                Button(onClick = onScan, modifier = Modifier.fillMaxWidth()) {
-                    Icon(Icons.Filled.QrCodeScanner, null)
-                    Spacer(Modifier.width(8.dp))
-                    Text("Scan QR code")
+                // Cameras joined before: one tap rejoins; the × forgets one.
+                val saved by vm.savedCameras.collectAsStateWithLifecycle()
+                if (saved.isNotEmpty()) {
+                    Text("Saved cameras", style = MaterialTheme.typography.titleSmall)
+                    saved.forEach { c ->
+                        Surface(
+                            shape = MaterialTheme.shapes.medium,
+                            color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                            onClick = { onJoin(WifiCredentials(c.ssid, c.password, c.model)) },
+                        ) {
+                            Row(Modifier.padding(start = 14.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Filled.Bolt, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                                Spacer(Modifier.width(12.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(c.label, style = MaterialTheme.typography.titleSmall)
+                                    Text(c.ssid, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                                IconButton(onClick = { vm.forgetCamera(c.ssid) }) { Icon(Icons.Filled.Close, "Forget ${c.label}") }
+                            }
+                        }
+                    }
                 }
+                BrandButton("Scan QR code", onScan, Modifier.fillMaxWidth(), icon = Icons.Filled.QrCodeScanner, compact = true)
                 OutlinedTextField(
                     value = ssid, onValueChange = { ssid = it }, singleLine = true,
                     label = { Text("SSID") }, placeholder = { Text("DIRECT-xxxx:ILCE-6600") },
