@@ -97,6 +97,7 @@ class JobQueue(
 
     /** Runs queued jobs while the camera is connected; returns when cancelled. */
     suspend fun worker() = coroutineScope {
+        catalog.awaitReady()
         while (true) {
             if (camera.connected) {
                 val j = takeNext()

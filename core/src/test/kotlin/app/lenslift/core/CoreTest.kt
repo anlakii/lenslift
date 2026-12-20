@@ -233,6 +233,7 @@ class EngineTest {
         e.catalog.save()
         val again = Catalog(File(dir, "meta"), e.store, CoroutineScope(Dispatchers.IO))
         again.open()
+        again.awaitReady()
         val r1 = again.get(p1.key)!!
         assertFalse(r1.onCamera)
         assertTrue(r1.isSaved && r1.thumb && r1.exif?.iso == 400)

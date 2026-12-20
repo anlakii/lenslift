@@ -1,6 +1,7 @@
 package app.lenslift.core
 
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -96,9 +97,31 @@ class Catalog(val metaDir: File, private val store: LocalStore, private val scop
     fun thumbFile(key: String) = File(thumbDir, "$key.jpg")
     fun previewFile(key: String) = File(previewDir, "$key.jpg")
 
-    /** Loads the saved catalog and starts saving changes in the background. */
+    private val ready = CompletableDeferred<Unit>()
+
+    /** Whether the saved catalog has been read: until then nothing may be saved over it. */
+    val isReady: Boolean get() = ready.isCompleted
+
+    suspend fun awaitReady() = ready.await()
+
+    /**
+     * Loads the saved catalog in the background (parsing it, checking MediaStore and
+     * thumbnails is too slow for app start), then saves changes as they happen.
+     */
     @OptIn(FlowPreview::class)
     fun open() {
+        scope.launch(Dispatchers.IO) {
+            try {
+                load()
+            } finally {
+                ready.complete(Unit)
+            }
+            // At most once a second while it changes, like sony-cli's saver.
+            photos.drop(1).sample(1000).collect { save() }
+        }
+    }
+
+    private fun load() {
         thumbDir.mkdirs()
         previewDir.mkdirs()
         val loaded = if (file.isFile) {
@@ -110,19 +133,18 @@ class Catalog(val metaDir: File, private val store: LocalStore, private val scop
             }
         } else emptyList()
         val snap = store.snapshot()
-        _photos.value = loaded.associate { p0 ->
+        val thumbs = thumbDir.list()?.toHashSet() ?: emptySet()
+        val previews = previewDir.list()?.toHashSet() ?: emptySet()
+        val m = loaded.associate { p0 ->
             // The camera's state is unknown until it connects again.
             val p = p0.copy(
                 onCamera = false,
-                thumb = thumbFile(p0.key).isFile,
-                preview = previewFile(p0.key).isFile,
+                thumb = "${p0.key}.jpg" in thumbs, // one directory listing, not a stat per photo
+                preview = "${p0.key}.jpg" in previews,
             )
             p.key to checkLocal(p, snap)
         }
-        scope.launch(Dispatchers.IO) {
-            // At most once a second while it changes, like sony-cli's saver.
-            photos.drop(1).sample(1000).collect { save() }
-        }
+        synchronized(lock) { _photos.value = m + _photos.value }
     }
 
     /** Re-checks which saved originals still exist, e.g. after deleting in the gallery. */
@@ -215,6 +237,7 @@ class Catalog(val metaDir: File, private val store: LocalStore, private val scop
 
     @Synchronized
     fun save() {
+        if (!isReady) return // never write an empty catalog over one still loading
         val data = json.encodeToString(list())
         val tmp = File(metaDir, "catalog.json.tmp")
         try {

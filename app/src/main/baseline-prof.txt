@@ -1,0 +1,5 @@
+# Lenslift's own code (app and core): compiled ahead of time at install, by the Play
+# Store or, for a sideloaded APK, by androidx.profileinstaller. Compose, Coil and the
+# other libraries bring their own profiles, which AGP merges in.
+HSPLapp/lenslift/**->**(**)**
+Lapp/lenslift/**;

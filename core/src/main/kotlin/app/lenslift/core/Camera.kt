@@ -127,6 +127,7 @@ class Camera(
 
     /** The connection loop; returns when cancelled. */
     suspend fun run() = coroutineScope {
+        catalog.awaitReady() // a scan merges into the saved catalog, so it must be loaded
         launch { backgroundWorker() }
         var misses = 0
         try {
